@@ -230,6 +230,7 @@ namespace nsd_windows {
 
 	void NsdWindows::OnServiceDiscovered(const std::string handle, const DWORD status, PDNS_RECORD records)
 	{
+		try {
 		//std::cout << GetTimeNow() << " " << "OnServiceDiscovered()" << std::endl;
 
 		if (status != ERROR_SUCCESS) {
@@ -278,10 +279,16 @@ namespace nsd_windows {
 		}
 
 		DnsRecordListFree(records, DnsFreeRecordList);
+		} catch (const std::exception& e) {
+			std::cerr << "[nsd] OnServiceDiscovered exception: " << e.what() << std::endl;
+		} catch (...) {
+			std::cerr << "[nsd] OnServiceDiscovered unknown exception" << std::endl;
+		}
 	}
 
 	void NsdWindows::OnServiceResolved(const std::string handle, const DWORD status, PDNS_SERVICE_INSTANCE pInstance)
 	{
+		try {
 		auto it = resolveContextMap.find(handle);
 		if (it == resolveContextMap.end()) {
 			//std::cout << "OnServiceResolved(): ERROR: Unknown handle: " << handle << std::endl;
@@ -299,7 +306,20 @@ namespace nsd_windows {
 			return;
 		}
 
-		auto components = Split(ToUtf8(pInstance->pszInstanceName), '.'); // "HP Color LaserJet MFP M277dw (C162F4)._http._tcp.local"
+		auto rawInstanceName = ToUtf8(pInstance->pszInstanceName);
+		auto components = Split(rawInstanceName, '.'); // "HP Color LaserJet MFP M277dw (C162F4)._http._tcp.local"
+		if (components.size() < 3) {
+			std::cerr << "[nsd] OnServiceResolved: malformed instance name (\"" << rawInstanceName
+				<< "\"), expected at least 3 dot-separated parts, got " << components.size() << std::endl;
+			methodChannel->InvokeMethod("onResolveFailed", CreateMethodResult({
+					{ "handle", handle },
+					{ "error.cause", ToErrorCode(ErrorCause::INTERNAL_ERROR) },
+					{ "error.message", std::string("malformed service instance name: ") + rawInstanceName },
+				}));
+			DnsServiceFreeInstance(pInstance);
+			resolveContextMap.erase(it);
+			return;
+		}
 		auto serviceName = components.at(0);
 		auto serviceType = components.at(1) + "." + components.at(2);
 		auto servicePort = pInstance->wPort;
@@ -317,10 +337,16 @@ namespace nsd_windows {
 				{ "service.host", serviceHost },
 				{ "service.txt", serviceTxt },
 			}));
+		} catch (const std::exception& e) {
+			std::cerr << "[nsd] OnServiceResolved exception: " << e.what() << std::endl;
+		} catch (...) {
+			std::cerr << "[nsd] OnServiceResolved unknown exception" << std::endl;
+		}
 	}
 
 	void NsdWindows::OnServiceRegistered(const std::string handle, const DWORD status, PDNS_SERVICE_INSTANCE pInstance)
 	{
+		try {
 		auto it = registerContextMap.find(handle);
 		if (it == registerContextMap.end()) {
 			//std::cout << "OnServiceRegistered(): ERROR: Unknown handle: " << handle << std::endl;
@@ -342,7 +368,19 @@ namespace nsd_windows {
 			return;
 		}
 
-		auto components = Split(ToUtf8(pInstance->pszInstanceName), '.'); // "HP Color LaserJet MFP M277dw (C162F4)._http._tcp.local"
+		auto rawInstanceName = ToUtf8(pInstance->pszInstanceName);
+		auto components = Split(rawInstanceName, '.'); // "HP Color LaserJet MFP M277dw (C162F4)._http._tcp.local"
+		if (components.size() < 3) {
+			std::cerr << "[nsd] OnServiceRegistered: malformed instance name (\"" << rawInstanceName
+				<< "\"), expected at least 3 dot-separated parts, got " << components.size() << std::endl;
+			methodChannel->InvokeMethod("onRegistrationFailed", CreateMethodResult({
+					{ "handle", handle },
+					{ "error.cause", ToErrorCode(ErrorCause::INTERNAL_ERROR) },
+					{ "error.message", std::string("malformed service instance name: ") + rawInstanceName },
+				}));
+			DnsServiceFreeInstance(pInstance);
+			return;
+		}
 
 		auto serviceName = components.at(0);
 		auto serviceType = components.at(1) + "." + components.at(2);
@@ -350,7 +388,7 @@ namespace nsd_windows {
 		auto serviceHost = ToUtf8(pInstance->pszHostName);
 		auto serviceTxt = WindowsTxtToFlutterTxt(pInstance->dwPropertyCount, pInstance->keys, pInstance->values);
 
-		// the existing request must be reused with the newly received instance for unregistering 
+		// the existing request must be reused with the newly received instance for unregistering
 		request.pServiceInstance = pInstance;
 
 		methodChannel->InvokeMethod("onRegistrationSuccessful", CreateMethodResult({
@@ -361,10 +399,16 @@ namespace nsd_windows {
 				{ "service.host", serviceHost },
 				{ "service.txt", serviceTxt },
 			}));
+		} catch (const std::exception& e) {
+			std::cerr << "[nsd] OnServiceRegistered exception: " << e.what() << std::endl;
+		} catch (...) {
+			std::cerr << "[nsd] OnServiceRegistered unknown exception" << std::endl;
+		}
 	}
 
 	void NsdWindows::OnServiceUnregistered(const std::string handle, const DWORD status, PDNS_SERVICE_INSTANCE pInstance)
 	{
+		try {
 		DnsServiceFreeInstance(pInstance); // not used
 
 		auto it = registerContextMap.find(handle);
@@ -385,6 +429,11 @@ namespace nsd_windows {
 		}
 
 		methodChannel->InvokeMethod("onUnregistrationSuccessful", CreateMethodResult({ { "handle", handle } }));
+		} catch (const std::exception& e) {
+			std::cerr << "[nsd] OnServiceUnregistered exception: " << e.what() << std::endl;
+		} catch (...) {
+			std::cerr << "[nsd] OnServiceUnregistered unknown exception" << std::endl;
+		}
 	}
 
 	void NsdWindows::DnsServiceBrowseCallback(const DWORD status, LPVOID context, PDNS_RECORD records)
